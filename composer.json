@@ -1,0 +1,13 @@
+{
+    "name": "infokub/rest",
+    "description": "Infokub REST client",
+    "type": "library",
+    "autoload": {
+        "psr-4": {
+            "Infokub\\REST\\": "src/"
+        }
+    },
+    "require": {
+        "php": "^8.3"
+    }
+}
