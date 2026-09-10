@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Infokub\Rest\Attribute;
 
 use Attribute;
@@ -8,7 +10,7 @@ use Attribute;
 final class Body
 {
     public function __construct(
-        public readonly array $schema,
+        public readonly string $schema,
         public readonly ?string $onError = null,
     ) {
     }

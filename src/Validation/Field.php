@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Infokub\Rest\Validation;
 
 abstract class Field
@@ -8,18 +10,37 @@ abstract class Field
 
     protected array $constraints = [];
 
+    protected ?string $description = null;
+
     public static function required(): static
     {
-        $type = new static();
-        $type->required = true;
+        $field = new static();
+        $field->required = true;
 
-        return $type;
+        return $field;
     }
 
     public static function optional(): static
     {
         return new static();
     }
+
+    public function description(string $description): static
+    {
+        $this->description = $description;
+
+        return $this;
+    }
+
+    public function getDescription(): ?string
+    {
+        return $this->description;
+    }
+	
+	public function isRequired(): bool
+	{
+		return $this->required;
+	}
 
     public function validate(mixed $value, string $field): mixed
     {

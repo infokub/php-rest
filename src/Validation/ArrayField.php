@@ -57,4 +57,9 @@ final class ArrayField extends Field
 
         return $validated;
     }
+	
+	public function itemField(): ?Field
+	{
+		return $this->itemField;
+	}
 }

@@ -65,4 +65,9 @@ final class ObjectField extends Field
             $value
         );
     }
+	
+	public function schema(): array
+	{
+		return $this->schema;
+	}
 }
