@@ -8,6 +8,9 @@
         }
     },
     "require": {
-        "php": "^8.3"
+        "php": "^8.3",
+        "infokub/common": "*",
+        "infokub/http": "*",
+        "infokub/auth": "*"
     }
 }
