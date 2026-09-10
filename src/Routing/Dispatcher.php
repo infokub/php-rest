@@ -1,16 +1,21 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Infokub\Rest\Routing;
 
 use Infokub\Http\Request;
 use Infokub\Http\Response;
+use Infokub\Rest\Attribute\Bearer;
 use Infokub\Rest\Attribute\Body;
 use Infokub\Rest\Attribute\Headers;
 use Infokub\Rest\Attribute\Params;
 use Infokub\Rest\Attribute\Query;
+use Infokub\Rest\Validation\Field;
 use Infokub\Rest\Validation\SchemaValidator;
 use Infokub\Rest\Validation\ValidationError;
 use ReflectionMethod;
+use RuntimeException;
 use Throwable;
 
 final class Dispatcher
@@ -42,16 +47,37 @@ final class Dispatcher
                 ->getDeclaringClass()
                 ->newInstance();
 
-            $validationResponse = $this->validate(
+            /*
+             * Authentication is optional.
+             *
+             * No #[Bearer] means public endpoint.
+             */
+            $response = $this->authenticate(
                 $endpoint,
                 $route,
                 $request,
             );
 
-            if ($validationResponse !== null) {
-                return $validationResponse;
+            if ($response !== null) {
+                return $response;
             }
 
+            /*
+             * Data validation happens only after authentication.
+             */
+            $response = $this->validate(
+                $endpoint,
+                $route,
+                $request,
+            );
+
+            if ($response !== null) {
+                return $response;
+            }
+
+            /*
+             * Execute endpoint.
+             */
             $response = $endpoint->invoke(
                 $route,
                 $request,
@@ -74,15 +100,19 @@ final class Dispatcher
     }
 
     /**
+     * Resolve the endpoint matching the request.
+     *
      * @return array{
      *     0: ReflectionMethod,
      *     1: array<string, string>
      * }|null
      */
-    private function resolve(
-        Request $request,
-    ): ?array {
-        foreach ($this->routes[$request->method()] ?? [] as $endpoint) {
+    private function resolve(Request $request): ?array
+    {
+        foreach (
+            $this->routes[$request->method()] ?? []
+            as $endpoint
+        ) {
             $routePath = $this->getRoutePath($endpoint);
 
             $params = $this->matchPath(
@@ -99,6 +129,393 @@ final class Dispatcher
         }
 
         return null;
+    }
+
+    /**
+     * Authenticate the request when the endpoint declares #[Bearer].
+     *
+     * No Bearer attribute means no authentication is required.
+     */
+    private function authenticate(
+        ReflectionMethod $endpoint,
+        object $route,
+        Request $request,
+    ): ?Response {
+        $attributes = $endpoint->getAttributes(Bearer::class);
+
+        if ($attributes === []) {
+            return null;
+        }
+
+        if (count($attributes) > 1) {
+            throw new RuntimeException(
+                sprintf(
+                    '%s::%s cannot declare multiple Bearer attributes.',
+                    $endpoint->getDeclaringClass()->getName(),
+                    $endpoint->getName(),
+                ),
+            );
+        }
+
+        /** @var Bearer $definition */
+        $definition = $attributes[0]->newInstance();
+
+        $handler = $this->resolveHandler(
+            $definition->handler,
+            $route,
+        );
+
+        $authenticated = $handler($request);
+
+        if (!is_bool($authenticated)) {
+            throw new RuntimeException(
+                sprintf(
+                    'Bearer handler "%s" must return bool.',
+                    $definition->handler,
+                ),
+            );
+        }
+
+        if ($authenticated) {
+            return null;
+        }
+
+        return $this->authenticationError(
+            $definition,
+            $route,
+            $request,
+        );
+    }
+
+    /**
+     * Handle a failed Bearer authentication.
+     */
+    private function authenticationError(
+        Bearer $definition,
+        object $route,
+        Request $request,
+    ): Response {
+        if ($definition->onError === null) {
+            return Response::asJson([
+                'error' => 'Unauthorized.',
+            ], 401);
+        }
+
+        $handler = $this->resolveHandler(
+            $definition->onError,
+            $route,
+        );
+
+        $response = $handler($request);
+
+        if (!$response instanceof Response) {
+            throw new RuntimeException(
+                sprintf(
+                    'Bearer onError handler "%s" must return a Response.',
+                    $definition->onError,
+                ),
+            );
+        }
+
+        return $response;
+    }
+
+    /**
+     * Validate endpoint input attributes.
+     *
+     * Bearer authentication is deliberately not handled here.
+     */
+    private function validate(
+        ReflectionMethod $endpoint,
+        object $route,
+        Request $request,
+    ): ?Response {
+        $response = $this->validateBodies(
+            $endpoint,
+            $route,
+            $request,
+        );
+
+        if ($response !== null) {
+            return $response;
+        }
+
+        $response = $this->validateQueries(
+            $endpoint,
+            $route,
+            $request,
+        );
+
+        if ($response !== null) {
+            return $response;
+        }
+
+        $response = $this->validateParams(
+            $endpoint,
+            $route,
+            $request,
+        );
+
+        if ($response !== null) {
+            return $response;
+        }
+
+        return $this->validateHeaders(
+            $endpoint,
+            $route,
+            $request,
+        );
+    }
+
+    private function validateBodies(
+        ReflectionMethod $endpoint,
+        object $route,
+        Request $request,
+    ): ?Response {
+        foreach ($endpoint->getAttributes(Body::class) as $attribute) {
+            /** @var Body $definition */
+            $definition = $attribute->newInstance();
+
+            try {
+                $this->validateBody(
+                    $definition,
+                    $request,
+                );
+            } catch (ValidationError $exception) {
+                return $this->validationError(
+                    $definition->onError,
+                    $route,
+                    $request,
+                    $exception,
+                );
+            }
+        }
+
+        return null;
+    }
+
+    private function validateQueries(
+        ReflectionMethod $endpoint,
+        object $route,
+        Request $request,
+    ): ?Response {
+        foreach ($endpoint->getAttributes(Query::class) as $attribute) {
+            /** @var Query $definition */
+            $definition = $attribute->newInstance();
+
+            try {
+                $this->validateSchema(
+                    $definition->schema,
+                    $request->query(),
+                );
+            } catch (ValidationError $exception) {
+                return $this->validationError(
+                    $definition->onError,
+                    $route,
+                    $request,
+                    $exception,
+                );
+            }
+        }
+
+        return null;
+    }
+
+    private function validateParams(
+        ReflectionMethod $endpoint,
+        object $route,
+        Request $request,
+    ): ?Response {
+        foreach ($endpoint->getAttributes(Params::class) as $attribute) {
+            /** @var Params $definition */
+            $definition = $attribute->newInstance();
+
+            try {
+                $this->validateSchema(
+                    $definition->schema,
+                    $request->params(),
+                );
+            } catch (ValidationError $exception) {
+                return $this->validationError(
+                    $definition->onError,
+                    $route,
+                    $request,
+                    $exception,
+                );
+            }
+        }
+
+        return null;
+    }
+
+    private function validateHeaders(
+        ReflectionMethod $endpoint,
+        object $route,
+        Request $request,
+    ): ?Response {
+        foreach ($endpoint->getAttributes(Headers::class) as $attribute) {
+            /** @var Headers $definition */
+            $definition = $attribute->newInstance();
+
+            try {
+                $this->validateSchema(
+                    $definition->schema,
+                    $request->headers(),
+                );
+            } catch (ValidationError $exception) {
+                return $this->validationError(
+                    $definition->onError,
+                    $route,
+                    $request,
+                    $exception,
+                );
+            }
+        }
+
+        return null;
+    }
+
+    private function validateBody(
+        Body $definition,
+        Request $request,
+    ): void {
+        $body = $request->body();
+
+        if (is_string($body)) {
+            $decoded = json_decode(
+                $body,
+                true,
+            );
+
+            if (
+                json_last_error() === JSON_ERROR_NONE
+                && is_array($decoded)
+            ) {
+                $body = $decoded;
+            }
+        }
+
+        if (!is_array($body)) {
+            $body = $request->post();
+        }
+
+        $this->validateSchema(
+            $definition->schema,
+            $body,
+        );
+    }
+
+    /**
+     * @param array<string, Field> $schema
+     * @param array<string, mixed> $data
+     *
+     * @return array<string, mixed>
+     */
+    private function validateSchema(
+        array $schema,
+        array $data,
+    ): array {
+        return (new SchemaValidator())->validate(
+            $schema,
+            $data,
+        );
+    }
+
+    private function validationError(
+        ?string $handler,
+        object $route,
+        Request $request,
+        ValidationError $exception,
+    ): Response {
+        if ($handler === null) {
+            return $this->defaultValidationError(
+                $exception,
+            );
+        }
+
+        $callable = $this->resolveHandler(
+            $handler,
+            $route,
+        );
+
+        $response = $callable(
+            $exception,
+            $request,
+        );
+
+        if (!$response instanceof Response) {
+            throw new RuntimeException(
+                sprintf(
+                    'Validation onError handler "%s" must return a Response.',
+                    $handler,
+                ),
+            );
+        }
+
+        return $response;
+    }
+
+    private function resolveHandler(
+        string $handler,
+        object $route,
+    ): callable {
+        /*
+         * Static callable:
+         *
+         * App::class . '::authUser'
+         */
+        if (is_callable($handler)) {
+            return $handler;
+        }
+
+        /*
+         * Method on the Route instance:
+         *
+         * onError: 'handleValidationError'
+         */
+        if (is_callable([$route, $handler])) {
+            return [$route, $handler];
+        }
+
+        throw new RuntimeException(
+            sprintf(
+                'Handler "%s" is not callable.',
+                $handler,
+            ),
+        );
+    }
+
+    private function defaultValidationError(
+        ValidationError $exception,
+    ): Response {
+        return Response::asJson([
+            'error' => 'Validation failed.',
+            'field' => $exception->field,
+            'reason' => $exception->reason,
+        ], 400);
+    }
+
+    private function getRoutePath(
+        ReflectionMethod $endpoint,
+    ): string {
+        foreach ($endpoint->getAttributes() as $attribute) {
+            $instance = $attribute->newInstance();
+
+            if (
+                property_exists($instance, 'path')
+                && is_string($instance->path)
+            ) {
+                return $instance->path;
+            }
+        }
+
+        throw new RuntimeException(
+            sprintf(
+                'Route %s::%s has no HTTP attribute.',
+                $endpoint->getDeclaringClass()->getName(),
+                $endpoint->getName(),
+            ),
+        );
     }
 
     /**
@@ -142,228 +559,11 @@ final class Dispatcher
         return $params;
     }
 
-    private function getRoutePath(
-        ReflectionMethod $endpoint,
-    ): string {
-        foreach ($endpoint->getAttributes() as $attribute) {
-            $instance = $attribute->newInstance();
-
-            if (
-                property_exists($instance, 'path') &&
-                is_string($instance->path)
-            ) {
-                return $instance->path;
-            }
-        }
-
-        throw new \RuntimeException(
-            sprintf(
-                'Route %s::%s has no HTTP attribute.',
-                $endpoint->getDeclaringClass()->getName(),
-                $endpoint->getName(),
-            ),
-        );
-    }
-
-    private function validate(
-        ReflectionMethod $endpoint,
-        object $route,
-        Request $request,
-    ): ?Response {
-        foreach ($endpoint->getAttributes() as $attribute) {
-            $definition = $attribute->newInstance();
-
-            if ($definition instanceof Body) {
-                $response = $this->validateBody(
-                    $definition,
-                    $route,
-                    $request,
-                );
-
-                if ($response !== null) {
-                    return $response;
-                }
-
-                continue;
-            }
-
-            if ($definition instanceof Query) {
-                $response = $this->validateSchema(
-                    $definition->schema,
-                    $request->query(),
-                    $definition->onError,
-                    $route,
-                    $request,
-                );
-
-                if ($response !== null) {
-                    return $response;
-                }
-
-                continue;
-            }
-
-            if ($definition instanceof Params) {
-                $response = $this->validateSchema(
-                    $definition->schema,
-                    $request->params(),
-                    $definition->onError,
-                    $route,
-                    $request,
-                );
-
-                if ($response !== null) {
-                    return $response;
-                }
-
-                continue;
-            }
-
-            if ($definition instanceof Headers) {
-                $response = $this->validateSchema(
-                    $definition->schema,
-                    $request->headers(),
-                    $definition->onError,
-                    $route,
-                    $request,
-                );
-
-                if ($response !== null) {
-                    return $response;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    private function validateBody(
-        Body $definition,
-        object $route,
-        Request $request,
-    ): ?Response {
-        $data = $request->post();
-
-        if ($data === []) {
-            $rawBody = $request->body();
-
-            if ($rawBody !== null) {
-                $data = json_decode(
-                    $rawBody,
-                    true,
-                );
-
-                if (
-                    json_last_error() !== JSON_ERROR_NONE ||
-                    !is_array($data)
-                ) {
-                    return $this->validationError(
-                        new ValidationError(
-                            'body',
-                            'The request body must contain valid JSON.',
-                        ),
-                        $definition->onError,
-                        $route,
-                        $request,
-                    );
-                }
-            }
-        }
-
-        return $this->validateSchema(
-            $definition->schema,
-            $data,
-            $definition->onError,
-            $route,
-            $request,
-        );
-    }
-
-    private function validateSchema(
-        array $schema,
-        array $data,
-        ?string $onError,
-        object $route,
-        Request $request,
-    ): ?Response {
-        try {
-            (new SchemaValidator())->validate(
-                $schema,
-                $data,
-            );
-        } catch (ValidationError $exception) {
-            return $this->validationError(
-                $exception,
-                $onError,
-                $route,
-                $request,
-            );
-        }
-
-        return null;
-    }
-
-    private function validationError(
-        ValidationError $exception,
-        ?string $onError,
-        object $route,
-        Request $request,
-    ): Response {
-        if ($onError !== null) {
-            $handler = $this->resolveHandler(
-                $onError,
-                $route,
-            );
-
-            $response = $handler(
-                $exception,
-                $request,
-            );
-
-            if (!$response instanceof Response) {
-                throw new \RuntimeException(
-                    sprintf(
-                        'Validation error handler "%s" must return a Response.',
-                        $onError,
-                    ),
-                );
-            }
-
-            return $response;
-        }
-
-        return Response::asJson([
-            'error' => $exception->reason,
-            'field' => $exception->field,
-        ], 400);
-    }
-
-    private function resolveHandler(
-        string $handler,
-        object $route,
-    ): callable {
-        if (is_callable($handler)) {
-            return $handler;
-        }
-
-        if (is_callable([$route, $handler])) {
-            return [$route, $handler];
-        }
-
-        throw new \RuntimeException(
-            sprintf(
-                'Validation error handler "%s" is not callable.',
-                $handler,
-            ),
-        );
-    }
-
     /**
-     * @return array<string>
+     * @return array<int, string>
      */
-    private function splitPath(
-        string $path,
-    ): array {
+    private function splitPath(string $path): array
+    {
         $path = trim($path, '/');
 
         if ($path === '') {
