@@ -4,8 +4,6 @@ namespace Infokub\Rest\Routing;
 
 use Infokub\Rest\Attribute\DELETE;
 use Infokub\Rest\Attribute\GET;
-use Infokub\Rest\Attribute\HEAD;
-use Infokub\Rest\Attribute\OPTIONS;
 use Infokub\Rest\Attribute\PATCH;
 use Infokub\Rest\Attribute\POST;
 use Infokub\Rest\Attribute\PUT;
@@ -23,9 +21,7 @@ final class RouteDiscovery
         POST::class => 'POST',
         PUT::class => 'PUT',
         PATCH::class => 'PATCH',
-        DELETE::class => 'DELETE',
-        HEAD::class => 'HEAD',
-        OPTIONS::class => 'OPTIONS',
+        DELETE::class => 'DELETE'
     ];
 
     private static ?string $sourceDirectory = null;
