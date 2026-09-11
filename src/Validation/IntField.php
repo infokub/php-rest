@@ -2,7 +2,7 @@
 
 namespace Infokub\Rest\Validation;
 
-final class IntField extends Type
+final class IntField extends Field
 {
     protected function validateType(
         mixed $value,

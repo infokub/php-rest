@@ -6,7 +6,7 @@ use DateTimeImmutable;
 use DateTimeInterface;
 use Exception;
 
-final class DateField extends Type
+final class DateField extends Field
 {
     protected function validateType(
         mixed $value,
