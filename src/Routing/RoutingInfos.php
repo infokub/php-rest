@@ -139,33 +139,42 @@ final class RoutingInfos
     }
 
     private static function resolveSchema(
-        string $schema,
-        object $route,
-    ): array {
-        if (is_callable($schema)) {
-            $result = $schema();
-        } elseif (is_callable([$route, $schema])) {
-            $result = $route->{$schema}();
-        } else {
-            throw new RuntimeException(
-                sprintf(
-                    'Schema handler "%s" is not callable.',
-                    $schema,
-                ),
-            );
-        }
+		string $schema,
+		object $route,
+	): array {
+		if (str_contains($schema, '::')) {
+			if (!is_callable($schema)) {
+				throw new RuntimeException(
+					sprintf(
+						'Schema handler "%s" is not callable.',
+						$schema,
+					),
+				);
+			}
 
-        if (!is_array($result)) {
-            throw new RuntimeException(
-                sprintf(
-                    'Schema handler "%s" must return an array.',
-                    $schema,
-                ),
-            );
-        }
+			$result = $schema();
+		} elseif (is_callable([$route, $schema])) {
+			$result = $route->{$schema}();
+		} else {
+			throw new RuntimeException(
+				sprintf(
+					'Schema handler "%s" is not callable.',
+					$schema,
+				),
+			);
+		}
 
-        return $result;
-    }
+		if (!is_array($result)) {
+			throw new RuntimeException(
+				sprintf(
+					'Schema handler "%s" must return an array.',
+					$schema,
+				),
+			);
+		}
+
+		return $result;
+	}
 
     private static function render(array $routes): string
     {
