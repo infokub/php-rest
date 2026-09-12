@@ -577,22 +577,31 @@ final class Dispatcher
     }
 
     private function resolveHandler(
-        string $handler,
-        object $route,
-    ): callable {
-        if (is_callable($handler)) {
-            return $handler;
-        }
+		string $handler,
+		object $route,
+	): callable {
+		if (str_contains($handler, '::')) {
+			if (is_callable($handler)) {
+				return $handler;
+			}
 
-        if (is_callable([$route, $handler])) {
-            return [$route, $handler];
-        }
+			throw new RuntimeException(
+				sprintf(
+					'Handler "%s" is not callable.',
+					$handler,
+				),
+			);
+		}
 
-        throw new RuntimeException(
-            sprintf(
-                'Handler "%s" is not callable.',
-                $handler,
-            ),
-        );
-    }
+		if (is_callable([$route, $handler])) {
+			return [$route, $handler];
+		}
+
+		throw new RuntimeException(
+			sprintf(
+				'Handler "%s" is not callable.',
+				$handler,
+			),
+		);
+	}
 }
