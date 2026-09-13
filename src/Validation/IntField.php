@@ -4,6 +4,20 @@ namespace Infokub\Rest\Validation;
 
 final class IntField extends Field
 {
+    protected function normalize(
+        mixed $value,
+        string $field
+    ): mixed {
+        if (
+            is_string($value)
+            && filter_var($value, FILTER_VALIDATE_INT) !== false
+        ) {
+            return (int) $value;
+        }
+
+        return $value;
+    }
+
     protected function validateType(
         mixed $value,
         string $field

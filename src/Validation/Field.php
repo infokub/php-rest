@@ -36,11 +36,11 @@ abstract class Field
     {
         return $this->description;
     }
-	
-	public function isRequired(): bool
-	{
-		return $this->required;
-	}
+
+    public function isRequired(): bool
+    {
+        return $this->required;
+    }
 
     public function validate(mixed $value, string $field): mixed
     {
@@ -55,12 +55,21 @@ abstract class Field
             return null;
         }
 
+        $value = $this->normalize($value, $field);
+
         $this->validateType($value, $field);
 
         foreach ($this->constraints as $constraint) {
             $constraint($value, $field);
         }
 
+        return $value;
+    }
+
+    protected function normalize(
+        mixed $value,
+        string $field
+    ): mixed {
         return $value;
     }
 

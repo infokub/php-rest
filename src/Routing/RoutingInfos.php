@@ -14,10 +14,10 @@ use Infokub\Rest\Attribute\PATCH;
 use Infokub\Rest\Attribute\POST;
 use Infokub\Rest\Attribute\PUT;
 use Infokub\Rest\Attribute\Query;
+use Infokub\Rest\Attribute\Details;
 use Infokub\Rest\Validation\ArrayField;
 use Infokub\Rest\Validation\Field;
 use Infokub\Rest\Validation\ObjectField;
-use ReflectionAttribute;
 use ReflectionMethod;
 use RuntimeException;
 
@@ -27,9 +27,12 @@ final class RoutingInfos
     {
     }
 
-    public static function show(): void
+    public static function show(?string $path = null): void
     {
-        $routes = RouteDiscovery::discover();
+        $routes = RouteDiscovery::discover(
+            null,
+            $path
+        );
 
         $entries = [];
 
@@ -41,6 +44,25 @@ final class RoutingInfos
                 );
             }
         }
+
+        usort(
+            $entries,
+            static function (array $a, array $b): int {
+                $pathCompare = strcmp(
+                    $a['path'],
+                    $b['path']
+                );
+
+                if ($pathCompare !== 0) {
+                    return $pathCompare;
+                }
+
+                return strcmp(
+                    $a['method'],
+                    $b['method']
+                );
+            }
+        );
 
         echo self::render($entries);
     }
@@ -88,9 +110,23 @@ final class RoutingInfos
 
         $bearer = $reflection->getAttributes(Bearer::class);
 
+        $details = $reflection->getAttributes(Details::class);
+
+        $name = null;
+        $summary = null;
+
+        if ($details !== []) {
+            $detailsObject = $details[0]->newInstance();
+
+            $name = $detailsObject->name;
+            $summary = $detailsObject->summary;
+        }
+
         return [
             'method' => strtoupper($method),
             'path' => ltrim($route->path, '/'),
+            'name' => $name,
+            'summary' => $summary,
             'inputs' => $inputs,
             'bearer' => count($bearer) > 0,
         ];
@@ -139,66 +175,95 @@ final class RoutingInfos
     }
 
     private static function resolveSchema(
-		string $schema,
-		object $route,
-	): array {
-		if (str_contains($schema, '::')) {
-			if (!is_callable($schema)) {
-				throw new RuntimeException(
-					sprintf(
-						'Schema handler "%s" is not callable.',
-						$schema,
-					),
-				);
-			}
+        string $schema,
+        object $route,
+    ): array {
+        if (str_contains($schema, '::')) {
+            if (!is_callable($schema)) {
+                throw new RuntimeException(
+                    sprintf(
+                        'Schema handler "%s" is not callable.',
+                        $schema,
+                    ),
+                );
+            }
 
-			$result = $schema();
-		} elseif (is_callable([$route, $schema])) {
-			$result = $route->{$schema}();
-		} else {
-			throw new RuntimeException(
-				sprintf(
-					'Schema handler "%s" is not callable.',
-					$schema,
-				),
-			);
-		}
+            $result = $schema();
+        } elseif (is_callable([$route, $schema])) {
+            $result = $route->{$schema}();
+        } else {
+            throw new RuntimeException(
+                sprintf(
+                    'Schema handler "%s" is not callable.',
+                    $schema,
+                ),
+            );
+        }
 
-		if (!is_array($result)) {
-			throw new RuntimeException(
-				sprintf(
-					'Schema handler "%s" must return an array.',
-					$schema,
-				),
-			);
-		}
+        if (!is_array($result)) {
+            throw new RuntimeException(
+                sprintf(
+                    'Schema handler "%s" must return an array.',
+                    $schema,
+                ),
+            );
+        }
 
-		return $result;
-	}
+        return $result;
+    }
 
     private static function render(array $routes): string
     {
         $navigation = '';
         $content = '';
 
+        $groups = [];
+
         foreach ($routes as $index => $route) {
             $id = 'route-' . ($index + 1);
 
-            $navigation .= sprintf(
-                '<a class="nav-route" href="#%s">
-                    <span class="nav-method method-%s">%s</span>
-                    <span>%s</span>
-                </a>',
-                $id,
-                strtolower($route['method']),
-                htmlspecialchars($route['method']),
-                htmlspecialchars($route['path']),
-            );
+            $entryPoint = self::entryPoint($route['path']);
+
+            $groups[$entryPoint][] = [
+                'route' => $route,
+                'id' => $id,
+            ];
 
             $content .= self::renderRoute(
                 $route,
                 $id,
             );
+        }
+
+        foreach ($groups as $entryPoint => $items) {
+            $navigation .= sprintf(
+                '<details class="nav-group" open>
+                    <summary class="nav-group-title">%s</summary>
+                    <div class="nav-group-routes">',
+                htmlspecialchars('/' . $entryPoint),
+            );
+
+            foreach ($items as $item) {
+                $route = $item['route'];
+                $id = $item['id'];
+
+                $navigation .= sprintf(
+                    '<a class="nav-route" href="#%s">
+                        <span class="nav-method method-%s">%s</span>
+                        <span class="nav-route-label">%s</span>
+                    </a>',
+                    $id,
+                    strtolower($route['method']),
+                    htmlspecialchars($route['method']),
+                    htmlspecialchars(
+                        !empty($route['name'])
+                            ? $route['name']
+                            : $route['path']
+                    ),
+                );
+            }
+
+            $navigation .= '</div></details>';
         }
 
         return <<<HTML
@@ -275,6 +340,13 @@ final class RoutingInfos
         padding: 28px 16px;
     }
 
+    .nav-route-label {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
     .brand {
         padding: 0 12px 24px;
         border-bottom: 1px solid var(--border);
@@ -302,6 +374,59 @@ final class RoutingInfos
         font-weight: 600;
         letter-spacing: .06em;
         text-transform: uppercase;
+    }
+
+    .nav-group {
+        margin-bottom: 4px;
+    }
+
+    .nav-group-title {
+        display: flex;
+        align-items: center;
+
+        min-height: 36px;
+        padding: 6px 10px;
+
+        border-radius: 4px;
+
+        color: var(--text);
+        cursor: pointer;
+
+        font-family: Consolas, "Courier New", monospace;
+        font-size: 12px;
+        font-weight: 600;
+
+        list-style: none;
+    }
+
+    .nav-group-title::-webkit-details-marker {
+        display: none;
+    }
+
+    .nav-group-title::before {
+        content: "›";
+
+        width: 14px;
+
+        color: var(--text-secondary);
+
+        font-size: 16px;
+        line-height: 1;
+
+        transform: rotate(0deg);
+        transition: transform .12s ease;
+    }
+
+    .nav-group[open] > .nav-group-title::before {
+        transform: rotate(90deg);
+    }
+
+    .nav-group-title:hover {
+        background: #eeeeee;
+    }
+
+    .nav-group-routes {
+        padding-left: 10px;
     }
 
     .nav-route {
@@ -442,6 +567,25 @@ final class RoutingInfos
         font-size: 21px;
         font-weight: 500;
         color: #1f1f1f;
+    }
+
+    .route-url {
+        margin-top: -20px;
+        margin-bottom: 18px;
+
+        color: var(--text-secondary);
+
+        font-family: Consolas, "Courier New", monospace;
+        font-size: 13px;
+    }
+
+    .route-summary {
+        margin: 0 0 28px;
+
+        color: #424242;
+
+        font-size: 14px;
+        line-height: 1.6;
     }
 
     .section {
@@ -663,6 +807,19 @@ final class RoutingInfos
 HTML;
     }
 
+    private static function entryPoint(string $path): string
+    {
+        $path = trim($path, '/');
+
+        if ($path === '') {
+            return '/';
+        }
+
+        $parts = explode('/', $path);
+
+        return $parts[0];
+    }
+
     private static function renderRoute(
         array $route,
         string $id,
@@ -681,8 +838,24 @@ HTML;
             </div>',
             $method,
             htmlspecialchars($route['method']),
-            htmlspecialchars($route['path']),
+            htmlspecialchars(
+                $route['name'] ?? $route['path']
+            ),
         );
+
+        if (!empty($route['name'])) {
+            $html .= sprintf(
+                '<div class="route-url">%s</div>',
+                htmlspecialchars($route['path']),
+            );
+        }
+
+        if (!empty($route['summary'])) {
+            $html .= sprintf(
+                '<div class="route-summary">%s</div>',
+                $route['summary'],
+            );
+        }
 
         if ($route['bearer']) {
             $html .= '
@@ -835,20 +1008,20 @@ HTML;
     }
 
     private static function objectFields(
-		ObjectField $field,
-	): array {
-		return $field->schema();
-	}
+        ObjectField $field,
+    ): array {
+        return $field->schema();
+    }
 
-	private static function arrayItemFields(
-		ArrayField $field,
-	): array {
-		$item = $field->itemField();
+    private static function arrayItemFields(
+        ArrayField $field,
+    ): array {
+        $item = $field->itemField();
 
-		if ($item instanceof ObjectField) {
-			return $item->schema();
-		}
+        if ($item instanceof ObjectField) {
+            return $item->schema();
+        }
 
-		return [];
-	}
+        return [];
+    }
 }

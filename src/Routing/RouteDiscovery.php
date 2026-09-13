@@ -47,74 +47,76 @@ final class RouteDiscovery
      * @return array<string, array<ReflectionMethod>>
      */
     public static function discover(
-        ?string $sessionKey = null
-    ): array {
-        if ($sessionKey !== null) {
-            $cached = $_SESSION[$sessionKey] ?? null;
+		?string $sessionKey = null,
+		?string $sourceDirectory = null
+	): array {
+		if ($sessionKey !== null) {
+			$cached = $_SESSION[$sessionKey] ?? null;
 
-            if (is_array($cached)) {
-                return self::restore($cached);
-            }
-        }
+			if (is_array($cached)) {
+				return self::restore($cached);
+			}
+		}
 
-        $directory = self::getSourceDirectory();
+		$directory = $sourceDirectory
+			?? self::getSourceDirectory();
 
-        if (!is_dir($directory)) {
-            throw new RuntimeException(
-                sprintf(
-                    'Route source directory does not exist: %s',
-                    $directory
-                )
-            );
-        }
+		if (!is_dir($directory)) {
+			throw new RuntimeException(
+				sprintf(
+					'Route source directory does not exist: %s',
+					$directory
+				)
+			);
+		}
 
-        $routes = [];
+		$routes = [];
 
-        foreach (self::getPhpFiles($directory) as $file) {
-            $classesBefore = get_declared_classes();
+		foreach (self::getPhpFiles($directory) as $file) {
+			$classesBefore = get_declared_classes();
 
-            require_once $file;
+			require_once $file;
 
-            $classesAfter = get_declared_classes();
+			$classesAfter = get_declared_classes();
 
-            foreach (
-                array_diff(
-                    $classesAfter,
-                    $classesBefore
-                ) as $class
-            ) {
-                $reflection = new ReflectionClass($class);
+			foreach (
+				array_diff(
+					$classesAfter,
+					$classesBefore
+				) as $class
+			) {
+				$reflection = new ReflectionClass($class);
 
-                if ($reflection->isAbstract()) {
-                    continue;
-                }
+				if ($reflection->isAbstract()) {
+					continue;
+				}
 
-                foreach ($reflection->getMethods() as $method) {
-                    if (
-                        $method->isAbstract() ||
-                        !$method->isPublic()
-                    ) {
-                        continue;
-                    }
+				foreach ($reflection->getMethods() as $method) {
+					if (
+						$method->isAbstract() ||
+						!$method->isPublic()
+					) {
+						continue;
+					}
 
-                    self::addRoute(
-                        $routes,
-                        $method
-                    );
-                }
-            }
-        }
+					self::addRoute(
+						$routes,
+						$method
+					);
+				}
+			}
+		}
 
-        self::sortRoutes($routes);
+		self::sortRoutes($routes);
 
-        if ($sessionKey !== null) {
-            $_SESSION[$sessionKey] = self::serialize(
-                $routes
-            );
-        }
+		if ($sessionKey !== null) {
+			$_SESSION[$sessionKey] = self::serialize(
+				$routes
+			);
+		}
 
-        return $routes;
-    }
+		return $routes;
+	}
 
     /**
      * @param array<string, array<ReflectionMethod>> $routes
