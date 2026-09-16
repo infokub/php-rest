@@ -90,8 +90,10 @@ final class RoutingInfos
             ->getDeclaringClass()
             ->newInstance();
 
-        $request = Request::fromRoute($route->path);
-        $request->setMethod($method);
+        $request = new Request(
+            method: $method,
+            path: $route->path,
+        );
 
         $attributes = [
             ...$reflection->getAttributes(Params::class),
