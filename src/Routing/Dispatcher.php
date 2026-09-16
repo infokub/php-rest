@@ -19,7 +19,9 @@ use Infokub\Rest\Attribute\PUT;
 use Infokub\Rest\Validation\Field;
 use Infokub\Rest\Validation\SchemaValidator;
 use Infokub\Rest\Validation\ValidationError;
+use ReflectionFunction;
 use ReflectionMethod;
+use ReflectionNamedType;
 use RuntimeException;
 use Throwable;
 
@@ -377,6 +379,7 @@ final class Dispatcher
                 $schema = $this->resolveSchema(
                     $definition->schema,
                     $route,
+                    $request,
                 );
 
                 $this->schemaValidator->validate(
@@ -413,6 +416,7 @@ final class Dispatcher
                 $schema = $this->resolveSchema(
                     $definition->schema,
                     $route,
+                    $request,
                 );
 
                 $this->schemaValidator->validate(
@@ -449,6 +453,7 @@ final class Dispatcher
                 $schema = $this->resolveSchema(
                     $definition->schema,
                     $route,
+                    $request,
                 );
 
                 $this->schemaValidator->validate(
@@ -485,6 +490,7 @@ final class Dispatcher
                 $schema = $this->resolveSchema(
                     $definition->schema,
                     $route,
+                    $request,
                 );
 
                 $this->schemaValidator->validate(
@@ -507,13 +513,17 @@ final class Dispatcher
     private function resolveSchema(
         string $schema,
         object $route,
+        Request $request,
     ): array {
         $handler = $this->resolveHandler(
             $schema,
             $route,
         );
 
-        $result = $handler();
+        $result = $this->invokeSchemaHandler(
+            $handler,
+            $request,
+        );
 
         if (!is_array($result)) {
             throw new RuntimeException(
@@ -538,6 +548,62 @@ final class Dispatcher
         }
 
         return $result;
+    }
+
+    private function invokeSchemaHandler(
+        callable $handler,
+        Request $request,
+    ): mixed {
+        $reflection = $this->getCallableReflection(
+            $handler,
+        );
+
+        $parameters = $reflection->getParameters();
+
+        if (
+            $parameters !== []
+            && $this->acceptsRequest($parameters[0]->getType())
+        ) {
+            return $handler($request);
+        }
+
+        return $handler();
+    }
+
+    private function getCallableReflection(
+        callable $handler,
+    ): ReflectionMethod|ReflectionFunction {
+        if (is_array($handler)) {
+            return new ReflectionMethod(
+                $handler[0],
+                $handler[1],
+            );
+        }
+
+        if (is_string($handler) && str_contains($handler, '::')) {
+            [$class, $method] = explode(
+                '::',
+                $handler,
+                2,
+            );
+
+            return new ReflectionMethod(
+                $class,
+                $method,
+            );
+        }
+
+        return new ReflectionFunction($handler);
+    }
+
+    private function acceptsRequest(
+        ?\ReflectionType $type,
+    ): bool {
+        if (!$type instanceof ReflectionNamedType) {
+            return false;
+        }
+
+        return $type->getName() === Request::class;
     }
 
     private function validationError(
@@ -577,31 +643,31 @@ final class Dispatcher
     }
 
     private function resolveHandler(
-		string $handler,
-		object $route,
-	): callable {
-		if (str_contains($handler, '::')) {
-			if (is_callable($handler)) {
-				return $handler;
-			}
+        string $handler,
+        object $route,
+    ): callable {
+        if (str_contains($handler, '::')) {
+            if (is_callable($handler)) {
+                return $handler;
+            }
 
-			throw new RuntimeException(
-				sprintf(
-					'Handler "%s" is not callable.',
-					$handler,
-				),
-			);
-		}
+            throw new RuntimeException(
+                sprintf(
+                    'Handler "%s" is not callable.',
+                    $handler,
+                ),
+            );
+        }
 
-		if (is_callable([$route, $handler])) {
-			return [$route, $handler];
-		}
+        if (is_callable([$route, $handler])) {
+            return [$route, $handler];
+        }
 
-		throw new RuntimeException(
-			sprintf(
-				'Handler "%s" is not callable.',
-				$handler,
-			),
-		);
-	}
+        throw new RuntimeException(
+            sprintf(
+                'Handler "%s" is not callable.',
+                $handler,
+            ),
+        );
+    }
 }

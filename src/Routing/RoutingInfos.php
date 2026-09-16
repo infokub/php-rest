@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Infokub\Rest\Routing;
 
+use Infokub\Http\Request;
 use Infokub\Rest\Attribute\Bearer;
 use Infokub\Rest\Attribute\Body;
 use Infokub\Rest\Attribute\DELETE;
@@ -19,6 +20,8 @@ use Infokub\Rest\Validation\ArrayField;
 use Infokub\Rest\Validation\Field;
 use Infokub\Rest\Validation\ObjectField;
 use ReflectionMethod;
+use ReflectionFunction;
+use ReflectionNamedType;
 use RuntimeException;
 
 final class RoutingInfos
@@ -87,6 +90,9 @@ final class RoutingInfos
             ->getDeclaringClass()
             ->newInstance();
 
+        $request = Request::fromRoute($route->path);
+        $request->setMethod($method);
+
         $attributes = [
             ...$reflection->getAttributes(Params::class),
             ...$reflection->getAttributes(Query::class),
@@ -104,6 +110,7 @@ final class RoutingInfos
                 'schema' => self::resolveSchema(
                     $instance->schema,
                     $routeObject,
+                    $request,
                 ),
             ];
         }
@@ -177,6 +184,7 @@ final class RoutingInfos
     private static function resolveSchema(
         string $schema,
         object $route,
+        Request $request,
     ): array {
         if (str_contains($schema, '::')) {
             if (!is_callable($schema)) {
@@ -188,9 +196,9 @@ final class RoutingInfos
                 );
             }
 
-            $result = $schema();
+            $handler = $schema;
         } elseif (is_callable([$route, $schema])) {
-            $result = $route->{$schema}();
+            $handler = [$route, $schema];
         } else {
             throw new RuntimeException(
                 sprintf(
@@ -198,6 +206,25 @@ final class RoutingInfos
                     $schema,
                 ),
             );
+        }
+
+        $reflection = is_array($handler)
+            ? new ReflectionMethod(
+                $handler[0],
+                $handler[1],
+            )
+            : new ReflectionFunction($handler);
+
+        $parameters = $reflection->getParameters();
+
+        if (
+            $parameters !== []
+            && $parameters[0]->getType() instanceof ReflectionNamedType
+            && $parameters[0]->getType()->getName() === Request::class
+        ) {
+            $result = $handler($request);
+        } else {
+            $result = $handler();
         }
 
         if (!is_array($result)) {
