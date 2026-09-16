@@ -20,7 +20,6 @@ use Infokub\Rest\Validation\ArrayField;
 use Infokub\Rest\Validation\Field;
 use Infokub\Rest\Validation\ObjectField;
 use ReflectionMethod;
-use ReflectionFunction;
 use ReflectionNamedType;
 use RuntimeException;
 
@@ -198,9 +197,25 @@ final class RoutingInfos
                 );
             }
 
+            [$class, $method] = explode(
+                '::',
+                $schema,
+                2
+            );
+
             $handler = $schema;
+
+            $reflection = new ReflectionMethod(
+                $class,
+                $method,
+            );
         } elseif (is_callable([$route, $schema])) {
             $handler = [$route, $schema];
+
+            $reflection = new ReflectionMethod(
+                $route,
+                $schema,
+            );
         } else {
             throw new RuntimeException(
                 sprintf(
@@ -209,13 +224,6 @@ final class RoutingInfos
                 ),
             );
         }
-
-        $reflection = is_array($handler)
-            ? new ReflectionMethod(
-                $handler[0],
-                $handler[1],
-            )
-            : new ReflectionFunction($handler);
 
         $parameters = $reflection->getParameters();
 
