@@ -99,6 +99,9 @@ final class Dispatcher
      * Resolve the first route whose path matches and whose
      * path parameters also pass validation.
      *
+     * Query, Body and Headers are deliberately not involved
+     * in route resolution.
+     *
      * @return array{ReflectionMethod, array<string, string>}|null
      */
     private function resolve(
@@ -175,10 +178,13 @@ final class Dispatcher
     }
 
     /**
-     * Test the route parameters without producing a validation response.
+     * Validate only path parameters while resolving a route.
      *
-     * A structurally matching route whose parameters are invalid must not
-     * prevent a later, more specific route from being tested.
+     * This allows a generic route such as /projects/{id} to be
+     * rejected when its typed parameter does not match, allowing
+     * another structurally matching route to be tested.
+     *
+     * Query parameters are never checked here.
      *
      * @param array<string, string> $params
      */
