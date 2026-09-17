@@ -96,6 +96,9 @@ final class Dispatcher
     }
 
     /**
+     * Resolve the first route whose path matches and whose
+     * path parameters also pass validation.
+     *
      * @return array{ReflectionMethod, array<string, string>}|null
      */
     private function resolve(
@@ -111,12 +114,25 @@ final class Dispatcher
                 $request->path(),
             );
 
-            if ($params !== null) {
-                return [
-                    $endpoint,
-                    $params,
-                ];
+            if ($params === null) {
+                continue;
             }
+
+            $route = $endpoint->getDeclaringClass()->newInstance();
+
+            if (!$this->matchParams(
+                $endpoint,
+                $route,
+                $request,
+                $params,
+            )) {
+                continue;
+            }
+
+            return [
+                $endpoint,
+                $params,
+            ];
         }
 
         return null;
@@ -156,6 +172,47 @@ final class Dispatcher
         $attribute = $attributes[0]->newInstance();
 
         return $attribute->path;
+    }
+
+    /**
+     * Test the route parameters without producing a validation response.
+     *
+     * A structurally matching route whose parameters are invalid must not
+     * prevent a later, more specific route from being tested.
+     *
+     * @param array<string, string> $params
+     */
+    private function matchParams(
+        ReflectionMethod $endpoint,
+        object $route,
+        Request $request,
+        array $params,
+    ): bool {
+        $attributes = $endpoint->getAttributes(
+            Params::class,
+        );
+
+        foreach ($attributes as $attribute) {
+            /** @var Params $definition */
+            $definition = $attribute->newInstance();
+
+            try {
+                $schema = $this->resolveSchema(
+                    $definition->schema,
+                    $route,
+                    $request,
+                );
+
+                $this->schemaValidator->validate(
+                    $schema,
+                    $params,
+                );
+            } catch (ValidationError) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
