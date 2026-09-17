@@ -240,6 +240,21 @@ final class Dispatcher
         string $requestPath,
     ): ?array {
         $routeSegments = $this->splitPath($routePath);
+
+        /*
+         * Request::path() contains only the path in normal operation, but
+         * route resolution must not accidentally treat a query string as
+         * part of the final path segment.
+         */
+        $requestPath = parse_url(
+            $requestPath,
+            PHP_URL_PATH,
+        );
+
+        if (!is_string($requestPath)) {
+            return null;
+        }
+
         $requestSegments = $this->splitPath($requestPath);
 
         $matches = [];
@@ -320,9 +335,9 @@ final class Dispatcher
             }
 
             /*
-             * A parameter may also be omitted regardless of its position
-             * in the route. Params validation decides whether omission is
-             * valid for the endpoint's schema.
+             * A parameter may also be omitted regardless of its position.
+             * Params validation decides whether omission is valid for the
+             * endpoint's schema.
              */
             $this->matchPathSegments(
                 $routeSegments,
