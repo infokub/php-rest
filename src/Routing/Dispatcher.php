@@ -112,30 +112,32 @@ final class Dispatcher
         foreach ($this->routes[$method] ?? [] as $endpoint) {
             $routePath = $this->getRoutePath($endpoint);
 
-            $params = $this->matchPath(
+            $matches = $this->matchPath(
                 $routePath,
                 $request->path(),
             );
 
-            if ($params === null) {
+            if ($matches === null) {
                 continue;
             }
 
             $route = $endpoint->getDeclaringClass()->newInstance();
 
-            if (!$this->matchParams(
-                $endpoint,
-                $route,
-                $request,
-                $params,
-            )) {
-                continue;
-            }
+            foreach ($matches as $params) {
+                if (!$this->matchParams(
+                    $endpoint,
+                    $route,
+                    $request,
+                    $params,
+                )) {
+                    continue;
+                }
 
-            return [
-                $endpoint,
-                $params,
-            ];
+                return [
+                    $endpoint,
+                    $params,
+                ];
+            }
         }
 
         return null;
@@ -178,13 +180,10 @@ final class Dispatcher
     }
 
     /**
-     * Validate only path parameters while resolving a route.
+     * Test the route parameters without producing a validation response.
      *
-     * This allows a generic route such as /projects/{id} to be
-     * rejected when its typed parameter does not match, allowing
-     * another structurally matching route to be tested.
-     *
-     * Query parameters are never checked here.
+     * A structurally matching route whose parameters are invalid must not
+     * prevent a later, more specific route from being tested.
      *
      * @param array<string, string> $params
      */
@@ -197,6 +196,12 @@ final class Dispatcher
         $attributes = $endpoint->getAttributes(
             Params::class,
         );
+
+        if ($attributes === []) {
+            return true;
+        }
+
+        $request->setParams($params);
 
         foreach ($attributes as $attribute) {
             /** @var Params $definition */
@@ -222,7 +227,13 @@ final class Dispatcher
     }
 
     /**
-     * @return array<string, string>|null
+     * Return every structurally possible parameter mapping for the route.
+     *
+     * A route parameter may consume one request segment or zero request
+     * segments. Whether omission is actually allowed is determined later
+     * by the Params schema.
+     *
+     * @return array<int, array<string, string>>|null
      */
     private function matchPath(
         string $routePath,
@@ -231,42 +242,116 @@ final class Dispatcher
         $routeSegments = $this->splitPath($routePath);
         $requestSegments = $this->splitPath($requestPath);
 
-        if (count($routeSegments) !== count($requestSegments)) {
-            return null;
-        }
+        $matches = [];
 
-        $params = [];
+        $this->matchPathSegments(
+            $routeSegments,
+            $requestSegments,
+            0,
+            0,
+            [],
+            $matches,
+        );
 
-        foreach ($routeSegments as $index => $routeSegment) {
-            $requestSegment = $requestSegments[$index];
+        return $matches === []
+            ? null
+            : $matches;
+    }
 
-            if (
-                str_starts_with($routeSegment, '{') &&
-                str_ends_with($routeSegment, '}')
-            ) {
-                $name = substr(
-                    $routeSegment,
-                    1,
-                    -1,
-                );
-
-                if ($name === '') {
-                    return null;
-                }
-
-                $params[$name] = urldecode(
-                    $requestSegment,
-                );
-
-                continue;
+    /**
+     * @param array<int, string> $routeSegments
+     * @param array<int, string> $requestSegments
+     * @param array<string, string> $params
+     * @param array<int, array<string, string>> $matches
+     */
+    private function matchPathSegments(
+        array $routeSegments,
+        array $requestSegments,
+        int $routeIndex,
+        int $requestIndex,
+        array $params,
+        array &$matches,
+    ): void {
+        if ($routeIndex === count($routeSegments)) {
+            if ($requestIndex === count($requestSegments)) {
+                $matches[] = $params;
             }
 
-            if ($routeSegment !== $requestSegment) {
-                return null;
-            }
+            return;
         }
 
-        return $params;
+        $routeSegment = $routeSegments[$routeIndex];
+
+        $isParameter = (
+            str_starts_with($routeSegment, '{') &&
+            str_ends_with($routeSegment, '}')
+        );
+
+        if ($isParameter) {
+            $name = substr(
+                $routeSegment,
+                1,
+                -1,
+            );
+
+            if ($name === '') {
+                return;
+            }
+
+            /*
+             * First try consuming a request segment. This preserves the
+             * normal interpretation of a parameter whenever possible.
+             */
+            if ($requestIndex < count($requestSegments)) {
+                $nextParams = $params;
+
+                $nextParams[$name] = urldecode(
+                    $requestSegments[$requestIndex],
+                );
+
+                $this->matchPathSegments(
+                    $routeSegments,
+                    $requestSegments,
+                    $routeIndex + 1,
+                    $requestIndex + 1,
+                    $nextParams,
+                    $matches,
+                );
+            }
+
+            /*
+             * A parameter may also be omitted regardless of its position
+             * in the route. Params validation decides whether omission is
+             * valid for the endpoint's schema.
+             */
+            $this->matchPathSegments(
+                $routeSegments,
+                $requestSegments,
+                $routeIndex + 1,
+                $requestIndex,
+                $params,
+                $matches,
+            );
+
+            return;
+        }
+
+        if ($requestIndex >= count($requestSegments)) {
+            return;
+        }
+
+        if ($routeSegment !== $requestSegments[$requestIndex]) {
+            return;
+        }
+
+        $this->matchPathSegments(
+            $routeSegments,
+            $requestSegments,
+            $routeIndex + 1,
+            $requestIndex + 1,
+            $params,
+            $matches,
+        );
     }
 
     /**
